@@ -21,6 +21,12 @@ export function createTimersRouter(db: Database): Router {
   const updateStopped = db.prepare(
     'UPDATE time_entries SET stopped_at = ? WHERE id = ? AND deleted_at IS NULL'
   );
+  const selectById = db.prepare<[number], TimeEntry>(
+    'SELECT * FROM time_entries WHERE id = ?'
+  );
+  const updateDescription = db.prepare(
+    'UPDATE time_entries SET description = ? WHERE id = ? AND deleted_at IS NULL'
+  );
 
   // Transaction functions — created once, called with .immediate() per request
   const startTxn = db.transaction((description: string | null) => {
@@ -220,6 +226,64 @@ export function createTimersRouter(db: Database): Router {
       });
     } catch (err) {
       console.error('[timers] GET / error:', err);
+      return res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // PATCH /api/timers/:id
+  router.patch('/:id', (req, res) => {
+    const body = req.body as Record<string, unknown> | null | undefined;
+    if (body == null || !('description' in body)) {
+      return res.status(400).json({
+        error: 'Missing required field: description',
+        code: 'VALIDATION_ERROR',
+        details: 'Request body must include a description field (may be null)',
+      });
+    }
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(404).json({
+        error: 'Timer not found',
+        code: 'NOT_FOUND',
+        details: `No entry with id ${req.params.id}`,
+      });
+    }
+
+    // Normalize empty string to null per sentinel condition
+    const rawDesc = body.description;
+    const description: string | null =
+      rawDesc === '' || rawDesc === null || rawDesc === undefined ? null : String(rawDesc);
+
+    try {
+      // SELECT before UPDATE to guard against soft-deleted entries
+      const entry = selectById.get(id);
+      if (!entry || entry.deleted_at !== null) {
+        return res.status(404).json({
+          error: 'Timer not found',
+          code: 'NOT_FOUND',
+          details: `No entry with id ${id}`,
+        });
+      }
+
+      updateDescription.run(description, id);
+
+      const updated = selectById.get(id) as TimeEntry;
+      return res.status(200).json({
+        id: updated.id,
+        description: updated.description,
+        started_at: updated.started_at,
+        stopped_at: updated.stopped_at,
+        duration_seconds:
+          updated.stopped_at !== null
+            ? Math.floor(
+                (new Date(updated.stopped_at).getTime() - new Date(updated.started_at).getTime()) / 1000
+              )
+            : null,
+        created_at: updated.created_at,
+      });
+    } catch (err) {
+      console.error('[timers] PATCH /:id error:', err);
       return res.status(500).json({ error: 'Internal server error' });
     }
   });

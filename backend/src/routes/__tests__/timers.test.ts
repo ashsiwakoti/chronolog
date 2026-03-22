@@ -384,3 +384,90 @@ describe('GET /api/timers', () => {
     expect(body.offset).toBe(0);
   });
 });
+
+describe('PATCH /api/timers/:id', () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => { ctx = await setupTest(); });
+  afterEach(async () => { await teardownTest(ctx); });
+
+  it('F-003-C-001: returns 200 with updated entry shape including created_at', async () => {
+    const id = seedEntry(ctx.db, { started_at: '2026-03-01T10:00:00Z', stopped_at: '2026-03-01T11:00:00Z' });
+
+    const res = await fetch(`${ctx.baseUrl}/api/timers/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: 'Updated description' }),
+    });
+    const body = await res.json() as Record<string, unknown>;
+
+    expect(res.status).toBe(200);
+    expect(body.id).toBe(id);
+    expect(body.description).toBe('Updated description');
+    expect(typeof body.started_at).toBe('string');
+    expect(typeof body.stopped_at).toBe('string');
+    expect(body.duration_seconds).toBe(3600);
+    expect(typeof body.created_at).toBe('string');
+  });
+
+  it('F-003-C-002: returns 400 with VALIDATION_ERROR when body has no description field', async () => {
+    const id = seedEntry(ctx.db, { started_at: '2026-03-01T10:00:00Z' });
+
+    const res = await fetch(`${ctx.baseUrl}/api/timers/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const body = await res.json() as Record<string, unknown>;
+
+    expect(res.status).toBe(400);
+    expect(typeof body.error).toBe('string');
+    expect(body.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('F-003-C-003: returns 404 with NOT_FOUND for non-existent id', async () => {
+    const res = await fetch(`${ctx.baseUrl}/api/timers/99999`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: 'hello' }),
+    });
+    const body = await res.json() as Record<string, unknown>;
+
+    expect(res.status).toBe(404);
+    expect(body.code).toBe('NOT_FOUND');
+  });
+
+  it('F-003-C-004: returns 404 for soft-deleted entry', async () => {
+    const id = seedEntry(ctx.db, {
+      started_at: '2026-03-01T10:00:00Z',
+      stopped_at: '2026-03-01T11:00:00Z',
+      deleted_at: '2026-03-01T12:00:00Z',
+    });
+
+    const res = await fetch(`${ctx.baseUrl}/api/timers/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: 'should fail' }),
+    });
+
+    expect(res.status).toBe(404);
+  });
+
+  it('F-003-C-005: description=null clears the description to null', async () => {
+    const id = seedEntry(ctx.db, {
+      description: 'original',
+      started_at: '2026-03-01T10:00:00Z',
+      stopped_at: '2026-03-01T11:00:00Z',
+    });
+
+    const res = await fetch(`${ctx.baseUrl}/api/timers/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: null }),
+    });
+    const body = await res.json() as Record<string, unknown>;
+
+    expect(res.status).toBe(200);
+    expect(body.description).toBeNull();
+  });
+});
